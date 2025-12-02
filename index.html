@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="he">
+<head>
+  <meta charset="UTF-8" />
+  <title>כניסה עם UUID</title>
+  <style>
+    body {
+      direction: rtl;
+      font-family: Arial, sans-serif;
+      margin: 40px;
+    }
+    #chat {
+      white-space: pre-line;
+      border: 1px solid #ccc;
+      padding: 20px;
+      width: 380px;
+      height: 320px;
+      overflow-y: auto;
+      margin-bottom: 15px;
+    }
+    input, button {
+      font-size: 16px;
+      padding: 6px 8px;
+    }
+  </style>
+</head>
+
+<body>
+  <h2>מערכת כניסה עם UUID</h2>
+
+  <div id="chat"></div>
+
+  <input id="input" placeholder="הקלידי כאן..." />
+  <button onclick="send()">שלחי</button>
+
+  <script>
+    const AUTH_URL = 'http://localhost:3000/auth/init';
+    const REGISTER_URL = 'http://localhost:3000/register';
+
+  
+    let step = 0;
+    let isAuthenticated = false;
+
+    const chatBox = document.getElementById('chat');
+    const input   = document.getElementById('input');
+
+    function addBot(text) {
+      chatBox.innerHTML += "🤖: " + text + "\n";
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function addUser(text) {
+      chatBox.innerHTML += "👤: " + text + "\n";
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function normalizeYesNo(txt) {
+      return txt.trim();
+    }
+
+    async function init() {
+      const saved = localStorage.getItem("mentalicaUUID");
+
+      if (saved) {
+        try {
+          const res = await fetch(AUTH_URL + '?uuid=' + encodeURIComponent(saved));
+
+          if (res.status === 404) {
+            addBot("לא הצלחתי לזהות אותך לפי הקוד השמור במכשיר.\nאת חדשה במערכת? (כן/לא)");
+            step = 1;
+            return;
+          }
+
+          if (!res.ok) {
+            addBot("שגיאה בזיהוי לפי הקוד השמור.\nאת חדשה במערכת? (כן/לא)");
+            step = 1;
+            return;
+          }
+
+          const data = await res.json();
+
+          if (data.status === 'existing') {
+            isAuthenticated = true;
+            step = 0;
+            addBot("ברוכה השבה! זיהיתי אותך לפי הקוד שלך.\nמכאן השיחה יכולה להמשיך כרגיל.");
+            return;
+          }
+
+          addBot("לא הצלחתי לזהות אותך.\nאת חדשה במערכת? (כן/לא)");
+          step = 1;
+        } catch (err) {
+          addBot("שגיאה בחיבור לשרת.\nאת חדשה במערכת? (כן/לא)");
+          step = 1;
+        }
+      } else {
+        addBot("את חדשה במערכת? (כן/לא)");
+        step = 1;
+      }
+    }
+
+    async function send() {
+      const txt = input.value.trim();
+      if (!txt) return;
+
+      addUser(txt);
+      input.value = '';
+
+      
+      if (isAuthenticated && step === 0) {
+      
+        addBot("הודעה נקלטה. מכאן הצ'ט ממשיך כרגיל 🙂");
+        return;
+      }
+
+      if (step === 1) {
+        const answer = normalizeYesNo(txt);
+        if (answer === "כן") {
+          step = 2;
+          addBot("ברוכה הבאה! 🌸\nרוצה שאשלח לך את הקוד האישי במייל? (כן/לא)");
+        } else if (answer === "לא") {
+          step = 4;
+          addBot("מצוין. אנא הזיני את הקוד האישי (UUID) שלך – 12 תווים:");
+        } else {
+          addBot('אנא עני "כן" או "לא".');
+        }
+        return;
+      }
+
+      if (step === 2) {
+        const answer = normalizeYesNo(txt);
+        if (answer === "כן") {
+          step = 3;
+          addBot("מעולה. אנא כתבי את כתובת המייל שלך:");
+        } else if (answer === "לא") {
+          await createNewUserWithoutEmail();
+        } else {
+          addBot('אנא עני "כן" או "לא".');
+        }
+        return;
+      }
+
+      if (step === 3) {
+        const email = txt.trim();
+        if (!email || !email.includes('@')) {
+          addBot("נראה שכתובת המייל לא תקינה. נסי שוב.");
+          return;
+        }
+        await registerWithEmail(email);
+        return;
+      }
+
+      if (step === 4) {
+        const uuid = txt.toUpperCase();
+        const regex = /^[A-Z0-9]{12}$/;
+
+        if (!regex.test(uuid)) {
+          addBot("הקוד צריך להיות באורך 12 תווים, רק אותיות באנגלית ומספרים.\nנסי שוב.");
+          return;
+        }
+
+        await loginWithUUID(uuid);
+        return;
+      }
+    }
+
+    async function createNewUserWithoutEmail() {
+      addBot("יוצרת עבורך קוד חדש...");
+
+      try {
+        const res  = await fetch(AUTH_URL);
+        if (!res.ok) {
+          addBot("הייתה בעיה ביצירת הקוד. נסי שוב מאוחר יותר.");
+          return;
+        }
+        const data = await res.json();
+
+        if (data.status === 'new' && data.uuid) {
+          localStorage.setItem("mentalicaUUID", data.uuid);
+          isAuthenticated = true;
+          step = 0;
+          addBot(
+            "הקוד האישי שלך נוצר:\n" +
+            data.uuid +
+            "\nשמרי אותו, ובעתיד תוכלי להזדהות איתו גם ממכשירים אחרים."
+          );
+        } else {
+          addBot("הייתה בעיה ביצירת הקוד. נסי שוב מאוחר יותר.");
+        }
+      } catch (err) {
+        addBot("שגיאה בחיבור לשרת. נסי שוב מאוחר יותר.");
+      }
+    }
+
+    async function registerWithEmail(email) {
+      addBot("רושמת אותך למערכת ושולחת קוד למייל...");
+
+      try {
+        const res = await fetch(REGISTER_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+        });
+
+        if (!res.ok) {
+          addBot("הייתה בעיה בהרשמה או בשליחת המייל. נסי שוב מאוחר יותר.");
+          return;
+        }
+
+        const data = await res.json();
+
+        if (data.status === 'ok' && data.uuid) {
+          localStorage.setItem("mentalicaUUID", data.uuid);
+          isAuthenticated = true;
+          step = 0;
+          addBot(
+            "נרשמת בהצלחה! ✨\n" +
+            "שלחתי אלייך מייל עם הקוד האישי שלך.\n" +
+            "לשימוש מיידי, הקוד שלך הוא:\n" +
+            data.uuid
+          );
+        } else {
+          addBot("ההרשמה בוצעה, אבל לא קיבלתי קוד מהשרת.");
+        }
+      } catch (err) {
+        addBot("שגיאה בחיבור לשרת. נסי שוב מאוחר יותר.");
+      }
+    }
+
+    async function loginWithUUID(uuid) {
+      try {
+        const res = await fetch(AUTH_URL + '?uuid=' + encodeURIComponent(uuid));
+
+        if (res.status === 404) {
+          addBot("הקוד שהזנת לא נמצא במערכת.\nבדקי שוב ונסי שוב להזין אותו.");
+          return;
+        }
+
+        if (!res.ok) {
+          addBot("שגיאה בחיבור לשרת. נסי שוב מאוחר יותר.");
+          return;
+        }
+
+        const data = await res.json();
+
+        if (data.status === 'existing') {
+          localStorage.setItem("mentalicaUUID", uuid);
+          isAuthenticated = true;
+          step = 0;
+          addBot("מצוין! זיהיתי אותך לפי הקוד שהכנסת.\nמכאן השיחה יכולה להמשיך כרגיל.");
+        } else {
+          addBot("תגובה לא צפויה מהשרת.");
+        }
+      } catch (err) {
+        addBot("שגיאה בחיבור לשרת. נסי שוב מאוחר יותר.");
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
